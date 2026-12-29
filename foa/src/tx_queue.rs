@@ -1,6 +1,7 @@
 use core::{
     cell::{Cell, RefCell},
     future::poll_fn,
+    num::NonZeroUsize,
     sync::atomic::Ordering,
     task::Poll,
 };
@@ -11,6 +12,7 @@ use embassy_sync::{
     waitqueue::AtomicWaker,
 };
 use esp_wifi_hal::{
+    async_driver::TxValidationError,
     ll::EdcaAccessCategory,
     prelude::{TxError, TxErrorBehaviour, TxMacParameters, TxPlcpParameters, TxQueueEndpoint},
 };
@@ -40,7 +42,8 @@ impl RetryBehaviour {
     fn as_driver_behaviour(&self) -> TxErrorBehaviour<'_> {
         match self {
             Self::Drop => TxErrorBehaviour::Drop,
-            Self::RetryUntil(retries) => TxErrorBehaviour::RetryUntil(*retries),
+            Self::RetryUntil(retries) => NonZeroUsize::new(usize::from(*retries))
+                .map_or(TxErrorBehaviour::Drop, TxErrorBehaviour::RetryUntil),
     #[cfg(feature = "multi_rate_retry")]
             Self::MultiRateRetry(rates) => TxErrorBehaviour::MultiRateRetry(rates.as_slice()),
         }
@@ -58,10 +61,18 @@ pub struct PendingFrame {
     interface: u8,
     retry_behaviour: RetryBehaviour,
 }
+/// A transmit failure
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxFailure {
+    Validation(TxValidationError),
+    Transmit(TxError),
+}
+
 /// Data returned by transmitting.
 pub struct TxReturnData<'res> {
     /// The transmission result.
-    pub result: Result<u8, TxError>,
+    pub result: Result<u8, TxFailure>,
     /// The transmitted frame.
     ///
     /// This is provided, in case you want to retransmit the same buffer.
@@ -289,15 +300,16 @@ pub struct InProgressTransmission<'res> {
 impl InProgressTransmission<'_> {
     /// Execute an active transmission.
     pub async fn transmit(self, mut pending_frame: PendingFrame, tx_endpoint: &mut TxQueueEndpoint<'_>) {
-        let result = tx_endpoint
-            .transmit(
-                pending_frame.interface as usize,
-                &pending_frame.plcp_parameters,
-                &pending_frame.mac_parameters,
-                pending_frame.retry_behaviour.as_driver_behaviour(),
-                &mut pending_frame.frame[..pending_frame.frame_length],
-            )
-            .await;
+        let result = match tx_endpoint.transmit(
+            pending_frame.interface as usize,
+            &pending_frame.plcp_parameters,
+            &pending_frame.mac_parameters,
+            pending_frame.retry_behaviour.as_driver_behaviour(),
+            &mut pending_frame.frame[..pending_frame.frame_length],
+        ) {
+            Ok(tx) => tx.await.map_err(TxFailure::Transmit),
+            Err(error) => Err(TxFailure::Validation(error)),
+        };
         if self.return_data_expected {
             self.finish(TxQueueSlot::ReturnDataAvailable(TxReturnData {
                 result,
@@ -475,7 +487,7 @@ impl<'res> TxEndpoint<'res> {
         plcp_parameters: TxPlcpParameters,
         mac_parameters: TxMacParameters,
         retry_behaviour: RetryBehaviour,
-    ) -> Result<u8, TxError> {
+    ) -> Result<u8, TxFailure> {
         self.beacon_tx_endpoint
             .lock()
             .await
@@ -486,7 +498,9 @@ impl<'res> TxEndpoint<'res> {
                 retry_behaviour.as_driver_behaviour(),
                 frame_buf,
             )
+            .map_err(TxFailure::Validation)?
             .await
+            .map_err(TxFailure::Transmit)
     }
     /// Transmit using the beacon queue with a hook.
     ///
@@ -500,11 +514,13 @@ impl<'res> TxEndpoint<'res> {
         plcp_parameters: TxPlcpParameters,
         mac_parameters: TxMacParameters,
         hook: impl FnOnce(&mut [u8]),
-    ) -> Result<(), TxError> {
+    ) -> Result<(), TxFailure> {
         let mut mutex_guard = self.beacon_tx_endpoint.lock().await;
         hook(frame_buf);
         mutex_guard
             .transmit_oneshot(self.interface, &plcp_parameters, &mac_parameters, frame_buf)
+            .map_err(TxFailure::Validation)?
             .await
+            .map_err(TxFailure::Transmit)
     }
 }

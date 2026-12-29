@@ -12,7 +12,7 @@ use embassy_net::{
 };
 use embassy_time::Timer;
 
-use esp_hal::{interrupt::software::SoftwareInterruptControl, timer::timg::TimerGroup};
+use esp_hal::timer::timg::TimerGroup;
 
 use examples::get_credentials;
 use foa::{FoAResources, FoARunner};
@@ -89,8 +89,7 @@ async fn main(spawner: Spawner) {
     examples::init();
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    let sw_interrupt = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
-    esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
+    esp_rtos::start(timg0.timer0);
     let foa_resources = Box::new(FoAResources::new());
     let ([vif_0, vif_1, ..], foa_runner) = foa::init(Box::leak(foa_resources), peripherals.WIFI);
     spawner.spawn(foa_task(foa_runner).unwrap());

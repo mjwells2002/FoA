@@ -6,7 +6,7 @@ use embassy_executor::Spawner;
 use log::info;
 
 use esp_hal::{
-    clock::CpuClock, interrupt::software::SoftwareInterruptControl, timer::timg::TimerGroup,
+    clock::CpuClock, timer::timg::TimerGroup,
 };
 
 use examples::mk_static;
@@ -30,8 +30,7 @@ async fn main(spawner: Spawner) {
     let peripherals = esp_hal::init(config);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    let sw_interrupt = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
-    esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
+    esp_rtos::start(timg0.timer0);
     examples::init();
 
     let stack_resources = mk_static!(FoAResources, FoAResources::new());

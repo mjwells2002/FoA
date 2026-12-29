@@ -55,7 +55,7 @@ use portable_atomic::AtomicBool;
 pub use rx_arc_pool::RxArcBuffer;
 pub use tx_buffer_management::TxBuffer;
 pub use tx_queue::{
-    PendingTransmission, PendingTransmissionStatus, RetryBehaviour, TxEndpoint, TxReturnData,
+    PendingTransmission, PendingTransmissionStatus, RetryBehaviour, TxEndpoint, TxReturnData, TxFailure,
 };
 
 pub use esp_wifi_hal;

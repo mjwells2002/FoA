@@ -17,7 +17,7 @@ embassy-time = { workspace = true }
 esp-hal = { workspace = true }
 esp-config = { workspace = true }
 
-esp-wifi-hal = "0.3.1"
+esp-wifi-hal = { git = "https://github.com/esp32-open-mac/esp-wifi-hal.git", branch = "refactor-0.4.0" }
 static_cell = "2.1.1"
 critical-section = "1.2.0"
 portable-atomic = { workspace = true }
